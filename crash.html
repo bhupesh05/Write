@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>B Game TV Crash Reporter (for Gemini)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #070d19; color: #eaf4ff; font-family: system-ui, -apple-system, sans-serif; padding: 16px; max-width: 780px; margin: 0 auto; }
+    h1 { font-size: 1.35rem; color: #f87171; margin-bottom: 4px; }
+    .sub { color: #94a3b8; font-size: .88rem; margin-bottom: 14px; }
+    .card { background: #0f172a; border: 1.5px solid #334155; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+    button { flex: 1; min-width: 130px; padding: 11px 14px; border-radius: 8px; border: none; font-weight: 800; font-size: .92rem; cursor: pointer; color: #fff; }
+    .btn-copy { background: #0284c7; }
+    .btn-dl   { background: #15803d; }
+    .btn-clr  { background: #7f1d1d; flex: 0 0 auto; min-width: 96px; }
+    pre { background: #020617; border: 1px solid #1e293b; border-radius: 8px; padding: 12px; font-family: ui-monospace, monospace; font-size: .8rem; white-space: pre-wrap; word-break: break-word; color: #fef08a; line-height: 1.45; }
+    .status { font-size: .84rem; color: #4ade80; font-weight: 700; min-height: 1.2rem; margin-top: 6px; }
+    .hist-item { padding: 8px 10px; background: #091020; border: 1px solid #1e293b; border-radius: 8px; margin-top: 6px; cursor: pointer; font-size: .82rem; }
+    .hist-item:hover { border-color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <h1>🐞 B Game TV Crash Reporter</h1>
+  <p class="sub">Crash-only report decoded from LG webOS / Android TV QR code — ready to copy &amp; paste to Gemini.</p>
+
+  <div class="card">
+    <div class="row">
+      <button class="btn-copy" id="btnCopy">📋 Copy Crash Report for Gemini</button>
+      <button class="btn-dl" id="btnDl">⬇️ Download .txt</button>
+      <button class="btn-clr" id="btnClr">Clear Hist</button>
+    </div>
+    <pre id="reportBox">Waiting for TV QR crash link (#r=...)...</pre>
+    <div class="status" id="statusEl"></div>
+  </div>
+
+  <div class="card">
+    <div style="font-weight:800;color:#38bdf8;margin-bottom:6px;">Recent Crashes Saved on This Phone</div>
+    <div id="histBox" style="color:#64748b;font-size:.82rem;">No crashes scanned yet.</div>
+  </div>
+
+  <script>
+  (function () {
+    const HIST_KEY = 'bwrite_tv_crashes_v1';
+    const box = document.getElementById('reportBox');
+    const st  = document.getElementById('statusEl');
+    const hb  = document.getElementById('histBox');
+
+    function decodeB64Url(s) {
+      let b = s.replace(/-/g, '+').replace(/_/g, '/');
+      while (b.length % 4) b += '=';
+      const bin = atob(b);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+
+    function formatGeminiCrash(c) {
+      return [
+        '=== B GAME TV CRASH REPORT (FOR GEMINI) ===',
+        'App       : ' + (c.a || 'B Game') + ' v' + (c.v || '3.2.0'),
+        'Platform  : ' + (c.p || 'webOS TV'),
+        'Viewport  : ' + (c.r || '1920x1080'),
+        'TimeUTC   : ' + (c.t || new Date().toISOString()),
+        'Game      : ' + (c.g || 'Unknown'),
+        'Source    : ' + (c.w || 'Runtime'),
+        'Error     : ' + (c.m || 'Unknown error'),
+        c.s ? ('\n--- STACK TRACE ---\n' + c.s) : ''
+      ].filter(Boolean).join('\n');
+    }
+
+    function loadHist() {
+      try { return JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); } catch (e) { return []; }
+    }
+    function saveHist(list) {
+      try { localStorage.setItem(HIST_KEY, JSON.stringify(list.slice(0, 15))); } catch (e) {}
+    }
+
+    function renderHist() {
+      const list = loadHist();
+      if (!list.length) { hb.innerHTML = 'No crashes scanned yet.'; return; }
+      hb.innerHTML = '';
+      list.forEach((c) => {
+        const div = document.createElement('div');
+        div.className = 'hist-item';
+        div.textContent = `[${(c.t || '').slice(0, 19).replace('T', ' ')}] ${c.g || 'B Game'} — ${c.m || ''}`;
+        div.onclick = () => { box.textContent = formatGeminiCrash(c); st.textContent = 'Loaded from phone history.'; };
+        hb.appendChild(div);
+      });
+    }
+
+    function parseIncoming() {
+      const hash = location.hash || '';
+      const q = location.search || '';
+      const m = hash.match(/r=([A-Za-z0-9_-]+)/) || q.match(/r=([A-Za-z0-9_-]+)/);
+      if (m && m[1]) {
+        try {
+          const obj = JSON.parse(decodeB64Url(m[1]));
+          const txt = formatGeminiCrash(obj);
+          box.textContent = txt;
+          const list = loadHist();
+          if (!list.length || list[0].t !== obj.t || list[0].m !== obj.m) {
+            list.unshift(obj);
+            saveHist(list);
+          }
+          st.textContent = '✔ Decoded TV crash report! Tap Copy to paste directly into Gemini.';
+        } catch (err) {
+          box.textContent = 'Failed to decode crash QR payload: ' + err.message;
+        }
+      } else {
+        const list = loadHist();
+        if (list.length) box.textContent = formatGeminiCrash(list[0]);
+      }
+      renderHist();
+    }
+
+    document.getElementById('btnCopy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(box.textContent);
+        st.textContent = '✔ Copied crash report to clipboard — paste directly to Gemini!';
+      } catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = box.textContent; document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); document.body.removeChild(ta);
+        st.textContent = '✔ Copied crash report!';
+      }
+    };
+
+    document.getElementById('btnDl').onclick = () => {
+      const blob = new Blob([box.textContent + '\n'], { type: 'text/plain' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'bgame_tv_crash.txt';
+      a.click();
+    };
+
+    document.getElementById('btnClr').onclick = () => {
+      localStorage.removeItem(HIST_KEY);
+      renderHist();
+      st.textContent = 'Cleared saved history.';
+    };
+
+    window.addEventListener('hashchange', parseIncoming);
+    parseIncoming();
+  })();
+  </script>
+</body>
+</html>
